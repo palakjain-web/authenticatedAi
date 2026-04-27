@@ -1,0 +1,1429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>authenticated.ai — Verification Screen Prototype</title>
+<style>
+  /* ===== Design tokens ===== */
+  :root {
+    --match: #00C18A;
+    --match-soft: rgba(0, 193, 138, 0.18);
+    --accent: #00E5FF;
+    --reject: #FF3B3B;
+    --reject-soft: rgba(255, 59, 59, 0.18);
+    --gold: #F5C16C;
+    --slate: #2E3440;
+    --bg-0: #07090d;
+    --bg-1: #0c1118;
+    --bg-2: #131a25;
+    --panel: rgba(18, 24, 34, 0.78);
+    --panel-strong: rgba(22, 30, 42, 0.94);
+    --text: #e8ecf2;
+    --muted: #7a8290;
+    --border: rgba(255,255,255,0.06);
+    --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.06 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+    --easing: cubic-bezier(0.22, 0.98, 0.36, 1);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    font-family: 'Inter', 'Roboto', -apple-system, BlinkMacSystemFont, sans-serif;
+    background: radial-gradient(1200px 800px at 30% 20%, #0f1622 0%, var(--bg-0) 70%);
+    color: var(--text);
+    overflow: hidden;
+    user-select: none;
+    -webkit-font-smoothing: antialiased;
+  }
+  body::after {
+    content: '';
+    position: fixed; inset: 0;
+    background-image: var(--grain);
+    pointer-events: none;
+    opacity: 0.7;
+    mix-blend-mode: overlay;
+    z-index: 50;
+    transition: opacity 200ms;
+  }
+  body.pragmatic::after { opacity: 0; }
+  body.reduce-motion *, body.reduce-motion *::before, body.reduce-motion *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  /* ===== App grid ===== */
+  .app {
+    display: grid;
+    grid-template-columns: 300px 1fr 340px;
+    grid-template-rows: 56px 1fr 88px;
+    grid-template-areas:
+      "header header header"
+      "pile   stage  side"
+      "footer footer footer";
+    height: 100vh;
+    gap: 12px;
+    padding: 12px;
+  }
+
+  /* ===== Header ===== */
+  header {
+    grid-area: header;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 0 18px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    backdrop-filter: blur(8px);
+  }
+  .brand {
+    display: flex; align-items: center; gap: 10px;
+    font-weight: 700; letter-spacing: 0.5px;
+  }
+  .brand-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--match);
+    box-shadow: 0 0 12px var(--match);
+    animation: brand-pulse 2.4s ease-in-out infinite;
+  }
+  @keyframes brand-pulse {
+    0%, 100% { opacity: 0.7; }
+    50% { opacity: 1; }
+  }
+  .brand-sub { color: var(--muted); font-weight: 500; font-size: 13px; }
+
+  .status-pill {
+    display: flex; align-items: center; gap: 12px;
+    padding: 6px 14px; margin-left: auto;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .state-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--muted);
+    transition: background 200ms, box-shadow 200ms;
+  }
+  .state-dot.scanning { background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: blink 1s infinite; }
+  .state-dot.narrowing { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+  .state-dot.verifying { background: var(--gold); box-shadow: 0 0 12px var(--gold); animation: blink 0.6s infinite; }
+  .state-dot.matched { background: var(--match); box-shadow: 0 0 14px var(--match); }
+  .state-dot.rejected { background: var(--reject); box-shadow: 0 0 14px var(--reject); }
+  .state-dot.paused { background: var(--muted); }
+  @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+  .header-toggles { display: flex; gap: 8px; align-items: center; }
+  .toggle {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 10px; font-size: 11px;
+    background: rgba(255,255,255,0.03);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--muted);
+    cursor: pointer;
+    transition: all 180ms var(--easing);
+  }
+  .toggle:hover { color: var(--text); border-color: rgba(255,255,255,0.15); }
+  .toggle.active { color: var(--match); border-color: var(--match); background: var(--match-soft); }
+
+  /* ===== Archived pile (left) ===== */
+  .pile {
+    grid-area: pile;
+    display: flex; flex-direction: column;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .pile-header {
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .pile-title {
+    font-size: 11px; letter-spacing: 1.2px;
+    color: var(--muted); text-transform: uppercase;
+    margin-bottom: 4px;
+  }
+  .pile-scope {
+    font-size: 13px; font-weight: 600;
+    display: flex; justify-content: space-between; align-items: baseline;
+  }
+  .pile-scope .count {
+    color: var(--match); font-variant-numeric: tabular-nums;
+    transition: color 200ms;
+  }
+  .pile-ocr {
+    font-size: 10px; color: var(--muted);
+    margin-top: 6px; font-family: 'JetBrains Mono', monospace;
+  }
+  .pile-list {
+    flex: 1; overflow-y: auto;
+    padding: 8px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .pile-list::-webkit-scrollbar { width: 4px; }
+  .pile-list::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.08); border-radius: 2px; }
+
+  .thumb {
+    position: relative;
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px;
+    border-radius: 8px;
+    background: rgba(255,255,255,0.025);
+    border: 1px solid transparent;
+    transition: transform 280ms var(--easing), opacity 280ms var(--easing),
+                border-color 200ms, background 200ms, box-shadow 200ms;
+    cursor: pointer;
+  }
+  .thumb-img {
+    width: 36px; height: 50px; flex-shrink: 0;
+    border-radius: 4px;
+    background: linear-gradient(135deg, hsl(var(--hue), 40%, 35%), hsl(var(--hue), 30%, 18%));
+    display: flex; align-items: center; justify-content: center;
+    font-size: 9px; font-weight: 700;
+    color: rgba(255,255,255,0.7);
+    border: 1px solid rgba(255,255,255,0.08);
+    position: relative; overflow: hidden;
+  }
+  .thumb-img::after {
+    content: ''; position: absolute; inset: 4px;
+    border: 0.5px solid rgba(255,255,255,0.15);
+    border-radius: 2px;
+  }
+  .thumb-meta { flex: 1; min-width: 0; }
+  .thumb-name {
+    font-size: 11px; font-weight: 600;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .thumb-id {
+    font-size: 9px; color: var(--muted);
+    font-family: 'JetBrains Mono', monospace;
+    margin-top: 2px;
+  }
+  .thumb-score {
+    width: 100%; height: 2px; margin-top: 4px;
+    background: rgba(255,255,255,0.06); border-radius: 1px;
+    overflow: hidden;
+  }
+  .thumb-score-fill {
+    height: 100%; width: 0%; background: var(--muted);
+    transition: width 120ms linear, background 200ms;
+  }
+
+  .thumb.candidate .thumb-score-fill { background: var(--accent); }
+  .thumb.highlighted {
+    border-color: var(--accent);
+    background: rgba(0, 229, 255, 0.06);
+    box-shadow: 0 0 16px rgba(0, 229, 255, 0.25), inset 0 0 8px rgba(0, 229, 255, 0.05);
+    animation: thumb-pulse 1s ease-in-out infinite;
+  }
+  .thumb.highlighted.fast { animation-duration: 400ms; }
+  .thumb.highlighted .thumb-score-fill { background: var(--accent); }
+  @keyframes thumb-pulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.015); box-shadow: 0 0 22px rgba(0, 229, 255, 0.5); }
+  }
+
+  .thumb.pending {
+    border-color: var(--gold);
+    background: rgba(245, 193, 108, 0.08);
+    box-shadow: 0 0 18px rgba(245, 193, 108, 0.3);
+  }
+  .thumb.pending .thumb-score-fill { background: var(--gold); }
+
+  .thumb.discarding {
+    animation: discard 320ms var(--easing) forwards;
+  }
+  @keyframes discard {
+    0% { transform: translateX(0) scale(1); opacity: 1; }
+    30% { transform: translateX(-4px) rotate(-1deg); border-color: var(--reject); box-shadow: 0 0 12px var(--reject); }
+    100% { transform: translateX(-30px) scale(0.92); opacity: 0; }
+  }
+  .thumb.discarded {
+    display: none;
+  }
+  .thumb.shatter::before {
+    content: ''; position: absolute; inset: 0;
+    background:
+      radial-gradient(circle at 20% 50%, var(--reject) 0, transparent 2px),
+      radial-gradient(circle at 80% 30%, var(--reject) 0, transparent 2px),
+      radial-gradient(circle at 50% 70%, var(--reject) 0, transparent 1.5px),
+      radial-gradient(circle at 30% 20%, var(--reject) 0, transparent 1.5px),
+      radial-gradient(circle at 70% 80%, var(--reject) 0, transparent 1.5px);
+    opacity: 0;
+    animation: shatter 600ms ease-out forwards;
+    pointer-events: none;
+  }
+  @keyframes shatter {
+    0% { opacity: 0; transform: scale(0.5); }
+    20% { opacity: 1; }
+    100% { opacity: 0; transform: scale(2); }
+  }
+
+  .thumb.verified {
+    border-color: var(--match);
+    background: var(--match-soft);
+    box-shadow: 0 0 24px rgba(0, 193, 138, 0.5);
+    animation: verified-snap 240ms var(--easing);
+  }
+  @keyframes verified-snap {
+    0% { transform: scale(1.15); }
+    60% { transform: scale(0.98); }
+    100% { transform: scale(1); }
+  }
+  .thumb.verified .thumb-score-fill { background: var(--match); }
+  .thumb.verified::after {
+    content: '✓'; position: absolute; right: 10px; top: 50%;
+    transform: translateY(-50%);
+    color: var(--match); font-size: 14px; font-weight: 700;
+    text-shadow: 0 0 8px var(--match);
+  }
+
+  /* ===== Center stage / Live viewport ===== */
+  .stage {
+    grid-area: stage;
+    position: relative;
+    background: linear-gradient(180deg, var(--bg-2) 0%, var(--bg-0) 100%);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .viewport {
+    position: relative;
+    width: 80%; height: 80%;
+    display: flex; align-items: center; justify-content: center;
+  }
+
+  /* Simulated live card */
+  .live-card {
+    position: relative;
+    width: 240px; height: 340px;
+    border-radius: 8px;
+    background: linear-gradient(160deg, #1a3a5c 0%, #0f2238 60%, #061320 100%);
+    box-shadow:
+      0 20px 60px rgba(0,0,0,0.6),
+      inset 0 0 1px rgba(255,255,255,0.1);
+    transform: perspective(900px) rotateY(-8deg) rotateX(2deg);
+    transition: transform 400ms var(--easing);
+    overflow: hidden;
+  }
+  .live-card.frozen { animation-play-state: paused !important; }
+  .live-card-inner {
+    position: absolute; inset: 12px;
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 4px;
+    padding: 14px;
+    display: flex; flex-direction: column;
+  }
+  .lc-team { font-size: 9px; letter-spacing: 2px; color: rgba(255,255,255,0.6); text-transform: uppercase; }
+  .lc-portrait {
+    margin-top: 8px; flex: 1;
+    background: radial-gradient(ellipse at 50% 40%, #4a6580, #1f2d3d);
+    border-radius: 4px;
+    position: relative; overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.08);
+  }
+  .lc-portrait::after {
+    content: ''; position: absolute; left: 50%; top: 30%;
+    width: 50px; height: 50px; border-radius: 50%;
+    background: radial-gradient(circle, #d4a07a 0%, #8b6747 60%, transparent 80%);
+    transform: translate(-50%, 0);
+    box-shadow: 0 30px 0 -8px #2a3848, 0 50px 0 -4px #1a2838;
+  }
+  .lc-name { font-size: 14px; font-weight: 800; margin-top: 8px; letter-spacing: 0.5px; }
+  .lc-pos { font-size: 9px; color: rgba(255,255,255,0.5); letter-spacing: 1.5px; margin-top: 2px; text-transform: uppercase; }
+  .lc-num {
+    position: absolute; bottom: 14px; right: 14px;
+    font-size: 28px; font-weight: 900;
+    color: rgba(255,255,255,0.85);
+    text-shadow: 0 2px 4px rgba(0,0,0,0.4);
+  }
+  .lc-sig {
+    position: absolute; bottom: 50px; left: 18px;
+    font-family: 'Brush Script MT', cursive;
+    font-size: 14px; color: rgba(255,255,255,0.7);
+    transform: rotate(-4deg);
+  }
+
+  /* Scan line */
+  .scan-line {
+    position: absolute; left: 0; right: 0; height: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    box-shadow: 0 0 12px var(--accent);
+    top: 0;
+    animation: scan-sweep 2s linear infinite;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 200ms;
+  }
+  .stage[data-state="Scanning"] .scan-line,
+  .stage[data-state="Narrowing"] .scan-line,
+  .stage[data-state="Verifying"] .scan-line { opacity: 1; }
+  @keyframes scan-sweep {
+    0% { top: 0; }
+    50% { top: calc(100% - 2px); }
+    100% { top: 0; }
+  }
+
+  /* Dynamic outline (SVG) */
+  .outline-svg {
+    position: absolute; inset: -20px;
+    pointer-events: none;
+  }
+  .outline-rect {
+    fill: none;
+    stroke: var(--match);
+    stroke-width: 2;
+    stroke-dasharray: 20 8;
+    stroke-linecap: round;
+    opacity: 0;
+    transition: opacity 120ms ease-out, stroke 200ms;
+    filter: drop-shadow(0 0 8px var(--match));
+  }
+  .stage[data-state="Scanning"] .outline-rect,
+  .stage[data-state="Narrowing"] .outline-rect,
+  .stage[data-state="Verifying"] .outline-rect { opacity: 0.3; }
+  .outline-rect.active { opacity: 1; animation: outline-spin 8s linear infinite; }
+  .stage[data-state="Matched"] .outline-rect { stroke: var(--match); opacity: 1; stroke-dasharray: none; }
+  .stage[data-state="Rejected"] .outline-rect { stroke: var(--reject); opacity: 1; animation: jitter 90ms ease-out 3; }
+  @keyframes outline-spin { to { stroke-dashoffset: -56; } }
+  @keyframes jitter {
+    0%, 100% { transform: translate(0, 0); }
+    25% { transform: translate(-2px, 1px); }
+    50% { transform: translate(2px, -1px); }
+    75% { transform: translate(-1px, 2px); }
+  }
+
+  /* HUD corners */
+  .hud-corners { position: absolute; inset: 0; pointer-events: none; }
+  .hud-corner {
+    position: absolute; width: 24px; height: 24px;
+    border: 2px solid var(--accent);
+    opacity: 0.5;
+    transition: opacity 200ms, border-color 200ms;
+  }
+  .hud-corner.tl { top: 0; left: 0; border-right: none; border-bottom: none; }
+  .hud-corner.tr { top: 0; right: 0; border-left: none; border-bottom: none; }
+  .hud-corner.bl { bottom: 0; left: 0; border-right: none; border-top: none; }
+  .hud-corner.br { bottom: 0; right: 0; border-left: none; border-top: none; }
+  .stage[data-state="Matched"] .hud-corner { border-color: var(--match); opacity: 1; }
+  .stage[data-state="Rejected"] .hud-corner { border-color: var(--reject); opacity: 1; }
+
+  /* Decision Gauge (bottom of stage) */
+  .gauge {
+    position: absolute;
+    bottom: 20px; left: 50%;
+    transform: translateX(-50%);
+    width: 60%; max-width: 500px;
+    background: var(--panel-strong);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 14px;
+    backdrop-filter: blur(10px);
+  }
+  .gauge-row {
+    display: grid; grid-template-columns: 70px 1fr 50px;
+    gap: 10px; align-items: center;
+    font-size: 11px;
+  }
+  .gauge-row + .gauge-row { margin-top: 6px; }
+  .gauge-label { color: var(--muted); text-transform: uppercase; letter-spacing: 1px; font-size: 9px; }
+  .gauge-bar {
+    height: 6px; border-radius: 3px;
+    background: rgba(255,255,255,0.05); overflow: hidden;
+    position: relative;
+  }
+  .gauge-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, var(--match), var(--accent));
+    transition: width 180ms ease-out;
+    position: relative;
+  }
+  .gauge-fill.variance {
+    background: linear-gradient(90deg, var(--gold), var(--reject));
+  }
+  .gauge-value {
+    text-align: right; font-variant-numeric: tabular-nums;
+    color: var(--text); font-weight: 600;
+  }
+
+  /* Match lock bloom */
+  .lock-bloom {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    pointer-events: none;
+    opacity: 0;
+  }
+  .lock-bloom.active { animation: lock-bloom 600ms var(--easing) forwards; }
+  @keyframes lock-bloom {
+    0% { opacity: 0; transform: scale(0.6); }
+    40% { opacity: 1; transform: scale(1.1); }
+    70% { opacity: 1; transform: scale(1); }
+    100% { opacity: 0; transform: scale(1); }
+  }
+  .lock-icon {
+    width: 80px; height: 80px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(0, 193, 138, 0.4), transparent 70%);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 36px; color: var(--match);
+    text-shadow: 0 0 30px var(--match);
+  }
+
+  /* HUD converge lines on match */
+  .converge-lines { position: absolute; inset: 0; pointer-events: none; opacity: 0; }
+  .converge-lines.active { animation: converge-fade 880ms ease-out; }
+  @keyframes converge-fade {
+    0%, 100% { opacity: 0; }
+    20%, 80% { opacity: 1; }
+  }
+  .cline {
+    position: absolute;
+    background: var(--match);
+    box-shadow: 0 0 8px var(--match);
+  }
+  .cline.h-top { top: 30%; left: 0; right: 0; height: 1px; }
+  .cline.h-bot { bottom: 30%; left: 0; right: 0; height: 1px; }
+  .cline.v-left { left: 30%; top: 0; bottom: 0; width: 1px; }
+  .cline.v-right { right: 30%; top: 0; bottom: 0; width: 1px; }
+
+  /* ===== Right panel ===== */
+  .side {
+    grid-area: side;
+    display: flex; flex-direction: column; gap: 12px;
+    overflow: hidden;
+  }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    backdrop-filter: blur(8px);
+    padding: 14px;
+  }
+  .panel-title {
+    font-size: 10px; letter-spacing: 1.4px; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 10px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+
+  .match-card {
+    flex: 0 0 auto;
+    transition: border-color 200ms, box-shadow 200ms;
+  }
+  .match-card.locked {
+    border-color: var(--match);
+    box-shadow: 0 0 24px rgba(0, 193, 138, 0.25);
+  }
+  .mc-empty {
+    font-size: 12px; color: var(--muted);
+    text-align: center; padding: 30px 0;
+  }
+  .mc-content { display: none; }
+  .mc-content.visible { display: block; }
+  .mc-top {
+    display: flex; gap: 12px; margin-bottom: 12px;
+  }
+  .mc-img {
+    width: 64px; height: 90px; border-radius: 4px;
+    flex-shrink: 0;
+    border: 1px solid rgba(255,255,255,0.1);
+    background: linear-gradient(135deg, hsl(var(--hue, 200), 40%, 35%), hsl(var(--hue, 200), 30%, 18%));
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 700; color: rgba(255,255,255,0.7);
+    position: relative;
+  }
+  .mc-info { flex: 1; min-width: 0; }
+  .mc-name { font-size: 14px; font-weight: 700; margin-bottom: 2px; }
+  .mc-id { font-size: 10px; color: var(--muted); font-family: 'JetBrains Mono', monospace; }
+  .mc-sim {
+    margin-top: 6px;
+    font-size: 18px; font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    color: var(--accent);
+  }
+  .mc-sim.locked { color: var(--match); }
+  .mc-sim-label { font-size: 9px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+  .mc-deltas {
+    display: flex; flex-direction: column; gap: 4px;
+    margin-top: 8px;
+  }
+  .mc-delta {
+    display: flex; gap: 8px; align-items: center;
+    font-size: 11px;
+    padding: 6px 8px;
+    background: rgba(255,255,255,0.025);
+    border-radius: 6px;
+    border-left: 2px solid var(--gold);
+  }
+  .mc-delta-feat { color: var(--muted); font-family: 'JetBrains Mono', monospace; font-size: 10px; }
+  .mc-delta-desc { flex: 1; }
+  .mc-delta-score { font-variant-numeric: tabular-nums; color: var(--gold); font-weight: 600; }
+
+  /* Variance Viz (mini radar) */
+  .variance-viz { flex: 0 0 auto; }
+  .radar-svg { width: 100%; height: 140px; }
+
+  /* Snapshot list */
+  .snapshots { flex: 1; overflow-y: auto; min-height: 0; }
+  .snap-list { display: flex; flex-direction: column; gap: 6px; }
+  .snap {
+    display: flex; gap: 8px; align-items: center;
+    padding: 6px;
+    background: rgba(255,255,255,0.025);
+    border-radius: 6px;
+    font-size: 10px;
+    border-left: 2px solid var(--muted);
+    animation: snap-in 280ms var(--easing);
+  }
+  .snap.green { border-left-color: var(--match); }
+  .snap.red { border-left-color: var(--reject); }
+  @keyframes snap-in {
+    from { opacity: 0; transform: translateX(8px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+  .snap-thumb {
+    width: 24px; height: 32px; border-radius: 3px;
+    background: linear-gradient(135deg, hsl(var(--hue, 200), 40%, 35%), hsl(var(--hue, 200), 30%, 18%));
+    flex-shrink: 0;
+  }
+  .snap-meta { flex: 1; }
+  .snap-reason { color: var(--text); font-size: 10px; font-weight: 600; }
+  .snap-time { color: var(--muted); font-size: 9px; font-family: 'JetBrains Mono', monospace; }
+
+  /* ===== Footer / Controls ===== */
+  footer {
+    grid-area: footer;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 0 18px;
+    display: flex; align-items: center; gap: 10px;
+    backdrop-filter: blur(8px);
+  }
+  .ctrl {
+    padding: 10px 18px;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text); font-size: 12px; font-weight: 600;
+    cursor: pointer; letter-spacing: 0.5px;
+    display: inline-flex; align-items: center; gap: 8px;
+    transition: all 180ms var(--easing);
+  }
+  .ctrl:hover:not(:disabled) {
+    background: rgba(255,255,255,0.08);
+    border-color: rgba(255,255,255,0.18);
+    transform: translateY(-1px);
+  }
+  .ctrl:disabled { opacity: 0.4; cursor: not-allowed; }
+  .ctrl.primary {
+    background: var(--match);
+    color: #001b13; border-color: var(--match);
+    box-shadow: 0 0 20px rgba(0, 193, 138, 0.3);
+  }
+  .ctrl.primary:hover { box-shadow: 0 0 28px rgba(0, 193, 138, 0.5); }
+  .ctrl.danger { color: var(--reject); border-color: rgba(255, 59, 59, 0.3); }
+  .ctrl-spacer { flex: 1; }
+  .ctrl-meta {
+    font-size: 10px; color: var(--muted); font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.4;
+  }
+
+  /* Modal: low light / OCR uncertainty */
+  .modal {
+    position: absolute; left: 50%; top: 24px;
+    transform: translateX(-50%);
+    background: var(--panel-strong);
+    border: 1px solid rgba(245, 193, 108, 0.4);
+    color: var(--gold);
+    padding: 8px 16px; border-radius: 999px;
+    font-size: 11px; font-weight: 600;
+    letter-spacing: 0.4px;
+    opacity: 0;
+    transition: opacity 200ms;
+    pointer-events: none;
+  }
+  .modal.visible { opacity: 1; }
+
+  /* Result banner */
+  .result-banner {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    padding: 18px 36px;
+    border-radius: 12px;
+    font-size: 18px; font-weight: 800;
+    letter-spacing: 4px;
+    text-transform: uppercase;
+    opacity: 0; pointer-events: none;
+    transition: opacity 220ms;
+  }
+  .result-banner.matched {
+    background: var(--match-soft);
+    border: 1px solid var(--match);
+    color: var(--match);
+    text-shadow: 0 0 20px var(--match);
+  }
+  .result-banner.rejected {
+    background: var(--reject-soft);
+    border: 1px solid var(--reject);
+    color: var(--reject);
+    text-shadow: 0 0 20px var(--reject);
+  }
+  .result-banner.visible { opacity: 1; }
+
+  /* Tooltip / explain rejection */
+  .explain {
+    position: absolute;
+    background: var(--panel-strong);
+    border: 1px solid var(--border);
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 11px;
+    color: var(--text);
+    pointer-events: none;
+    z-index: 100;
+    max-width: 200px;
+  }
+
+  /* Compact 13" support */
+  @media (max-width: 1280px) {
+    .app { grid-template-columns: 260px 1fr 300px; }
+    .live-card { width: 200px; height: 280px; }
+  }
+</style>
+</head>
+<body>
+  <div class="app" id="app">
+    <header>
+      <div class="brand">
+        <div class="brand-dot"></div>
+        <div>authenticated.ai <span class="brand-sub">/ verify</span></div>
+      </div>
+
+      <div class="status-pill">
+        <div class="state-dot" id="state-dot"></div>
+        <span id="state-label">Idle</span>
+        <span style="color: var(--muted);">·</span>
+        <span>Scope <span id="scope-count" style="color: var(--match);">50</span></span>
+        <span style="color: var(--muted);">·</span>
+        <span>OCR <span id="ocr-conf" style="color: var(--accent);">0.94</span></span>
+      </div>
+
+      <div class="header-toggles">
+        <button class="toggle active" id="t-cinematic">Cinematic</button>
+        <button class="toggle active" id="t-audio">Audio</button>
+        <button class="toggle" id="t-reduce">Reduce motion</button>
+        <button class="toggle" id="t-cb">High-contrast</button>
+      </div>
+    </header>
+
+    <!-- Archived pile -->
+    <aside class="pile" aria-label="Archived pile">
+      <div class="pile-header">
+        <div class="pile-title">Archived pile</div>
+        <div class="pile-scope">
+          <span>Baseball cards</span>
+          <span class="count" id="scope-count-2">50</span>
+        </div>
+        <div class="pile-ocr" id="ocr-line">OCR: "AARON #44 · 1973 · TOPPS"</div>
+      </div>
+      <div class="pile-list" id="pile-list" role="list"></div>
+    </aside>
+
+    <!-- Center stage -->
+    <section class="stage" id="stage" data-state="Idle" aria-live="polite">
+      <div class="modal" id="modal"></div>
+      <div class="viewport">
+        <svg class="outline-svg" preserveAspectRatio="none" aria-hidden="true">
+          <rect class="outline-rect" id="outline-rect" x="2" y="2" rx="10" ry="10" />
+        </svg>
+
+        <div class="live-card" id="live-card">
+          <div class="live-card-inner">
+            <div class="lc-team" id="lc-team">N.Y. YANKEES</div>
+            <div class="lc-portrait"></div>
+            <div class="lc-name" id="lc-name">Player</div>
+            <div class="lc-pos" id="lc-pos">OUTFIELD</div>
+            <div class="lc-sig">autograph</div>
+            <div class="lc-num" id="lc-num">44</div>
+          </div>
+        </div>
+
+        <div class="hud-corners" aria-hidden="true">
+          <div class="hud-corner tl"></div>
+          <div class="hud-corner tr"></div>
+          <div class="hud-corner bl"></div>
+          <div class="hud-corner br"></div>
+        </div>
+
+        <div class="scan-line" aria-hidden="true"></div>
+
+        <div class="lock-bloom" id="lock-bloom" aria-hidden="true">
+          <div class="lock-icon">◉</div>
+        </div>
+
+        <div class="converge-lines" id="converge-lines" aria-hidden="true">
+          <div class="cline h-top"></div>
+          <div class="cline h-bot"></div>
+          <div class="cline v-left"></div>
+          <div class="cline v-right"></div>
+        </div>
+
+        <div class="result-banner" id="result-banner"></div>
+      </div>
+
+      <!-- Decision gauge -->
+      <div class="gauge" aria-label="Decision gauge">
+        <div class="gauge-row">
+          <div class="gauge-label">Match</div>
+          <div class="gauge-bar"><div class="gauge-fill" id="gauge-match"></div></div>
+          <div class="gauge-value" id="gauge-match-val">0.00</div>
+        </div>
+        <div class="gauge-row">
+          <div class="gauge-label">Variance</div>
+          <div class="gauge-bar"><div class="gauge-fill variance" id="gauge-var"></div></div>
+          <div class="gauge-value" id="gauge-var-val">0.00</div>
+        </div>
+        <div class="gauge-row">
+          <div class="gauge-label">Confidence</div>
+          <div class="gauge-bar"><div class="gauge-fill" id="gauge-conf" style="background: linear-gradient(90deg, var(--gold), var(--match));"></div></div>
+          <div class="gauge-value" id="gauge-conf-val">0.00</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right side -->
+    <aside class="side">
+      <div class="panel match-card" id="match-card">
+        <div class="panel-title">
+          <span>Live match</span>
+          <span id="mc-rank" style="color: var(--muted);">—</span>
+        </div>
+        <div class="mc-empty" id="mc-empty">Awaiting candidate…</div>
+        <div class="mc-content" id="mc-content">
+          <div class="mc-top">
+            <div class="mc-img" id="mc-img">A03</div>
+            <div class="mc-info">
+              <div class="mc-name" id="mc-name">—</div>
+              <div class="mc-id" id="mc-arc-id">—</div>
+              <div class="mc-sim-label">Similarity</div>
+              <div class="mc-sim" id="mc-sim">0.00</div>
+            </div>
+          </div>
+          <div class="mc-deltas" id="mc-deltas"></div>
+        </div>
+      </div>
+
+      <div class="panel variance-viz">
+        <div class="panel-title"><span>Variance map</span></div>
+        <svg class="radar-svg" viewBox="0 0 200 140" id="radar-svg" aria-hidden="true">
+          <defs>
+            <radialGradient id="rg" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="rgba(0,229,255,0.15)"/>
+              <stop offset="100%" stop-color="rgba(0,229,255,0)"/>
+            </radialGradient>
+          </defs>
+          <rect x="20" y="10" width="160" height="120" fill="url(#rg)" rx="4"/>
+          <line x1="100" y1="10" x2="100" y2="130" stroke="rgba(255,255,255,0.06)" stroke-dasharray="2 3"/>
+          <line x1="20" y1="70" x2="180" y2="70" stroke="rgba(255,255,255,0.06)" stroke-dasharray="2 3"/>
+          <g id="radar-points"></g>
+        </svg>
+      </div>
+
+      <div class="panel snapshots">
+        <div class="panel-title"><span>Snapshots</span><span id="snap-count" style="color: var(--muted);">0</span></div>
+        <div class="snap-list" id="snap-list"></div>
+      </div>
+    </aside>
+
+    <!-- Footer controls -->
+    <footer>
+      <button class="ctrl primary" id="btn-scan">▶ Start scan</button>
+      <button class="ctrl" id="btn-pause" disabled>❚❚ Pause</button>
+      <button class="ctrl" id="btn-capture" disabled>◉ Capture</button>
+      <button class="ctrl danger" id="btn-flag" disabled>⚑ Flag</button>
+      <div class="ctrl-spacer"></div>
+      <div class="ctrl-meta">
+        <div>Loop · cheap <span id="m-cheap">12 Hz</span> / heavy <span id="m-heavy">3 Hz</span></div>
+        <div>Latency · <span id="m-lat">— ms</span></div>
+      </div>
+      <button class="ctrl" id="btn-reset">↺ Reset</button>
+    </footer>
+  </div>
+
+<script>
+/* ===== Tunable parameters from spec ===== */
+const PARAMS = {
+  CHEAP_LOOP_HZ: 12,
+  HEAVY_LOOP_HZ: 3,
+  ANN_TOPK: 5,
+  MATCH_THRESHOLD: 0.88,
+  MATCH_HITS: 3,
+  DISCARD_THRESHOLD: 0.35,
+  DISCARD_FAILS: 3,
+  VERIFY_TRIGGER: 0.78,
+  MATCH_STABILITY_MS: 500,
+  SCAN_TIMEOUT_MS: 12000,
+  UI_UPDATE_LATENCY_MS_MAX: 120,
+};
+
+/* ===== Mock catalog ===== */
+const PLAYERS = [
+  ['Hank Aaron', 44, 'OUTFIELD', 'BRAVES', 200],
+  ['Willie Mays', 24, 'OUTFIELD', 'GIANTS', 12],
+  ['Mickey Mantle', 7, 'OUTFIELD', 'YANKEES', 220],
+  ['Ted Williams', 9, 'OUTFIELD', 'RED SOX', 0],
+  ['Babe Ruth', 3, 'OUTFIELD', 'YANKEES', 50],
+  ['Joe DiMaggio', 5, 'OUTFIELD', 'YANKEES', 30],
+  ['Lou Gehrig', 4, 'FIRST BASE', 'YANKEES', 40],
+  ['Jackie Robinson', 42, 'INFIELD', 'DODGERS', 270],
+  ['Roberto Clemente', 21, 'OUTFIELD', 'PIRATES', 100],
+  ['Yogi Berra', 8, 'CATCHER', 'YANKEES', 180],
+  ['Sandy Koufax', 32, 'PITCHER', 'DODGERS', 240],
+  ['Stan Musial', 6, 'OUTFIELD', 'CARDINALS', 350],
+];
+
+let items = [];
+let trueMatchId = null;
+let currentState = 'Idle';
+let cheapTimer = null;
+let heavyTimer = null;
+let scanStart = 0;
+let scopedCount = 50;
+let snapshots = [];
+let cinematicMode = true;
+let audioOn = true;
+let audioCtx = null;
+let lastUiTick = performance.now();
+let topVarianceHistory = [];
+
+/* ===== DOM refs ===== */
+const $ = (id) => document.getElementById(id);
+const stage = $('stage');
+
+/* ===== Generate items ===== */
+function buildItems() {
+  items = [];
+  for (let i = 0; i < 50; i++) {
+    const p = PLAYERS[i % PLAYERS.length];
+    const id = `a${String(i + 1).padStart(3, '0')}`;
+    items.push({
+      id,
+      player: p[0],
+      number: p[1],
+      pos: p[2],
+      team: p[3],
+      hue: p[4] + ((i * 13) % 60) - 30,
+      year: 1955 + (i % 30),
+      grade: ['PSA 7','PSA 8','PSA 9','BGS 8.5','SGC 6'][i % 5],
+      state: 'Candidate',
+      currentScore: 0.05 + Math.random() * 0.25,
+      consecutiveHits: 0,
+      consecutiveFails: 0,
+    });
+  }
+  // Pick a random "true match" - usually but not always present
+  // For demo, ~85% of the time the true match exists in the pile.
+  const present = Math.random() < 0.85;
+  if (present) {
+    const idx = 5 + Math.floor(Math.random() * 40);
+    trueMatchId = items[idx].id;
+  } else {
+    trueMatchId = null;
+  }
+}
+
+/* ===== Render pile ===== */
+function renderPile() {
+  const list = $('pile-list');
+  list.innerHTML = '';
+  for (const it of items) {
+    const el = document.createElement('div');
+    el.className = `thumb ${it.state.toLowerCase()}`;
+    el.id = `t-${it.id}`;
+    el.style.setProperty('--hue', it.hue);
+    el.setAttribute('role', 'listitem');
+    el.innerHTML = `
+      <div class="thumb-img" aria-hidden="true">${it.player.split(' ').map(s=>s[0]).join('')}<br>${it.year}</div>
+      <div class="thumb-meta">
+        <div class="thumb-name">${it.player} #${it.number}</div>
+        <div class="thumb-id">${it.id} · ${it.grade}</div>
+        <div class="thumb-score"><div class="thumb-score-fill"></div></div>
+      </div>
+    `;
+    el.addEventListener('click', () => explainItem(it, el));
+    list.appendChild(el);
+  }
+}
+
+function updateThumb(it) {
+  const el = $(`t-${it.id}`);
+  if (!el) return;
+  el.classList.remove('candidate','highlighted','pending','verified','fast');
+  el.classList.add(it.state.toLowerCase());
+  if (it.state === 'Highlighted' && it.currentScore > 0.75) el.classList.add('fast');
+  const fill = el.querySelector('.thumb-score-fill');
+  fill.style.width = `${Math.round(it.currentScore * 100)}%`;
+}
+
+/* ===== Explain rejection on click ===== */
+let explainEl = null;
+function explainItem(it, anchor) {
+  if (explainEl) explainEl.remove();
+  explainEl = document.createElement('div');
+  explainEl.className = 'explain';
+  let reasons = [];
+  if (it.state === 'Discarded') {
+    reasons = [`Score fell below ${PARAMS.DISCARD_THRESHOLD} for ${PARAMS.DISCARD_FAILS}+ consecutive cheap checks.`,
+               `Year/print mismatch with OCR'd "${$('lc-num').textContent}".`];
+  } else if (it.state === 'Verified') {
+    reasons = [`Stable similarity ≥ ${PARAMS.MATCH_THRESHOLD} for ${PARAMS.MATCH_HITS} consecutive heavy verify cycles.`];
+  } else {
+    reasons = [`Current score: ${it.currentScore.toFixed(3)}`,
+               `State: ${it.state}`,
+               `${it.year} ${it.team} · ${it.grade}`];
+  }
+  explainEl.innerHTML = reasons.map(r => `<div>• ${r}</div>`).join('');
+  document.body.appendChild(explainEl);
+  const r = anchor.getBoundingClientRect();
+  explainEl.style.left = (r.right + 8) + 'px';
+  explainEl.style.top = r.top + 'px';
+  setTimeout(() => { if (explainEl) { explainEl.remove(); explainEl = null; } }, 3500);
+}
+
+/* ===== State transitions ===== */
+function setState(s) {
+  currentState = s;
+  stage.dataset.state = s;
+  $('state-label').textContent = s;
+  $('state-dot').className = `state-dot ${s.toLowerCase()}`;
+  document.querySelectorAll('.thumb').forEach(t => {});
+}
+
+/* ===== Audio (lightweight WebAudio) ===== */
+function ensureAudio() {
+  if (!audioCtx) {
+    try {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    } catch(e) { audioCtx = null; }
+  }
+}
+function tone(freq, dur=0.08, type='sine', gain=0.06) {
+  if (!audioOn) return;
+  ensureAudio();
+  if (!audioCtx) return;
+  const osc = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.value = freq;
+  g.gain.value = 0;
+  osc.connect(g).connect(audioCtx.destination);
+  const t = audioCtx.currentTime;
+  g.gain.linearRampToValueAtTime(gain, t + 0.005);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  osc.start(t);
+  osc.stop(t + dur);
+}
+function playMatchAudio() {
+  tone(523, 0.12, 'sine', 0.05);
+  setTimeout(() => tone(659, 0.12, 'sine', 0.06), 80);
+  setTimeout(() => tone(784, 0.25, 'sine', 0.07), 160);
+}
+function playRejectAudio() {
+  tone(180, 0.16, 'sawtooth', 0.04);
+  setTimeout(() => tone(120, 0.18, 'sawtooth', 0.04), 120);
+}
+function playTick() { tone(1200, 0.02, 'square', 0.015); }
+
+/* ===== Haptic ===== */
+function vibrate(pattern) {
+  if (navigator.vibrate) navigator.vibrate(pattern);
+}
+
+/* ===== Cheap loop (12 Hz) ===== */
+function cheapTick() {
+  const elapsed = (performance.now() - scanStart) / 1000;
+  let active = items.filter(i => i.state !== 'Discarded' && i.state !== 'Verified');
+
+  for (const it of active) {
+    let target;
+    if (it.id === trueMatchId) {
+      // True match rises slowly
+      target = 0.4 + Math.min(0.55, elapsed * 0.08);
+    } else {
+      // Distractors decay; some stay confused for a while
+      const stayTime = (it.hue % 7) * 0.4;
+      const decay = Math.max(0, elapsed - stayTime) * 0.06;
+      target = Math.max(0.02, 0.45 - decay) - Math.random() * 0.05;
+    }
+    // EMA smoothing toward target + noise
+    it.currentScore += (target - it.currentScore) * 0.18;
+    it.currentScore += (Math.random() - 0.5) * 0.04;
+    it.currentScore = Math.max(0, Math.min(1, it.currentScore));
+
+    // Discard hysteresis
+    if (it.currentScore < PARAMS.DISCARD_THRESHOLD) {
+      it.consecutiveFails++;
+      if (it.consecutiveFails >= PARAMS.DISCARD_FAILS) {
+        discardItem(it);
+        continue;
+      }
+    } else {
+      it.consecutiveFails = 0;
+    }
+  }
+
+  // Compute top-K
+  active = items.filter(i => i.state !== 'Discarded' && i.state !== 'Verified');
+  active.sort((a, b) => b.currentScore - a.currentScore);
+  const topK = active.slice(0, PARAMS.ANN_TOPK);
+
+  // Reset states
+  for (const it of items) {
+    if (it.state === 'Highlighted' || it.state === 'PendingVerify') it.state = 'Candidate';
+  }
+  // Highlight top
+  if (topK[0]) topK[0].state = 'Highlighted';
+  // PendingVerify if score over verify trigger
+  for (const it of topK) {
+    if (it.currentScore >= PARAMS.VERIFY_TRIGGER) it.state = 'PendingVerify';
+  }
+
+  // Update DOM
+  for (const it of items) updateThumb(it);
+
+  // Drive viewport visuals from top candidate
+  const sim = topK[0]?.currentScore || 0;
+  const variance = Math.max(0, 0.4 - sim) + Math.random() * 0.08;
+  updateGauge(sim, variance, sim * 0.9 + 0.1);
+  updateLiveCard(topK[0]);
+  pushVariancePoint(sim, variance);
+
+  // Latency meter
+  const now = performance.now();
+  $('m-lat').textContent = Math.round(now - lastUiTick) + ' ms';
+  lastUiTick = now;
+  playTick();
+
+  // State transitions
+  if (currentState === 'Scanning' && topK.length <= PARAMS.ANN_TOPK + 2 && elapsed > 0.8) {
+    setState('Narrowing');
+  }
+  if (currentState === 'Narrowing' && topK[0] && topK[0].currentScore >= PARAMS.VERIFY_TRIGGER) {
+    setState('Verifying');
+  }
+
+  // Timeout — rejected
+  if (elapsed * 1000 > PARAMS.SCAN_TIMEOUT_MS && currentState !== 'Matched') {
+    if (!topK[0] || topK[0].currentScore < PARAMS.MATCH_THRESHOLD) {
+      finishRejected();
+    }
+  }
+}
+
+function discardItem(it) {
+  it.state = 'Discarded';
+  scopedCount = Math.max(0, scopedCount - 1);
+  $('scope-count').textContent = scopedCount;
+  $('scope-count-2').textContent = scopedCount;
+  const el = $(`t-${it.id}`);
+  if (el) {
+    el.classList.add('discarding','shatter');
+    setTimeout(() => { el.classList.add('discarded'); }, 320);
+  }
+  addSnapshot({ id: it.id, hue: it.hue, reason: `Discarded · ${it.player.split(' ')[1]}`, color: 'red' });
+  vibrate([60, 40, 60]);
+  if (audioOn) tone(220, 0.05, 'square', 0.02);
+}
+
+/* ===== Heavy loop (3 Hz) ===== */
+function heavyTick() {
+  const active = items.filter(i => i.state !== 'Discarded' && i.state !== 'Verified');
+  active.sort((a, b) => b.currentScore - a.currentScore);
+  const topK = active.slice(0, PARAMS.ANN_TOPK);
+  if (!topK[0]) return;
+
+  const top = topK[0];
+  // Stability check
+  if (top.currentScore >= PARAMS.MATCH_THRESHOLD) {
+    top.consecutiveHits++;
+  } else {
+    top.consecutiveHits = Math.max(0, top.consecutiveHits - 1);
+  }
+  if (top.consecutiveHits >= PARAMS.MATCH_HITS && currentState !== 'Matched') {
+    finishMatched(top);
+  }
+
+  // Update Match Card with deltas
+  updateMatchCard(top);
+}
+
+/* ===== Visual updates ===== */
+function updateGauge(match, variance, conf) {
+  $('gauge-match').style.width = (match * 100) + '%';
+  $('gauge-var').style.width = (variance * 100) + '%';
+  $('gauge-conf').style.width = (conf * 100) + '%';
+  $('gauge-match-val').textContent = match.toFixed(2);
+  $('gauge-var-val').textContent = variance.toFixed(2);
+  $('gauge-conf-val').textContent = conf.toFixed(2);
+
+  // Outline activity
+  $('outline-rect').classList.toggle('active', match > 0.6);
+}
+
+function updateLiveCard(top) {
+  if (!top) return;
+  $('lc-team').textContent = top.team;
+  $('lc-name').textContent = top.player.toUpperCase();
+  $('lc-pos').textContent = top.pos;
+  $('lc-num').textContent = top.number;
+  $('live-card').style.background =
+    `linear-gradient(160deg, hsl(${top.hue}, 40%, 35%) 0%, hsl(${top.hue}, 50%, 18%) 60%, hsl(${top.hue}, 60%, 8%) 100%)`;
+  $('ocr-line').textContent = `OCR: "${top.player.split(' ').pop().toUpperCase()} #${top.number} · ${top.year} · TOPPS"`;
+}
+
+function generateDeltas(it, sim) {
+  const features = [
+    ['signature_position', 'signature offset 3mm right'],
+    ['corner_wear', 'minor corner wear top-left'],
+    ['hue_balance', 'cyan balance +2%'],
+    ['print_dot_density', 'dot density within tolerance'],
+    ['ink_saturation', 'ink saturation -1.5%'],
+    ['border_width', 'border width matches reference'],
+  ];
+  const n = sim > 0.85 ? 2 : 4;
+  const sel = features.slice(0, n);
+  const margin = 1 - sim;
+  return sel.map(([f, d], i) => ({
+    feature: f,
+    delta: +(margin * (0.4 + Math.random() * 0.6) / (i + 1)).toFixed(3),
+    description: d,
+  }));
+}
+
+function updateMatchCard(top) {
+  $('mc-empty').style.display = 'none';
+  $('mc-content').classList.add('visible');
+  $('mc-name').textContent = top.player;
+  $('mc-arc-id').textContent = `${top.id} · ${top.year} ${top.team} · ${top.grade}`;
+  $('mc-sim').textContent = top.currentScore.toFixed(3);
+  $('mc-rank').textContent = '#1';
+  $('mc-img').textContent = top.player.split(' ').map(s => s[0]).join('');
+  $('mc-img').style.setProperty('--hue', top.hue);
+  $('mc-img').style.background =
+    `linear-gradient(135deg, hsl(${top.hue}, 40%, 35%), hsl(${top.hue}, 30%, 18%))`;
+
+  const deltas = generateDeltas(top, top.currentScore);
+  const dl = $('mc-deltas');
+  dl.innerHTML = deltas.map(d => `
+    <div class="mc-delta">
+      <span class="mc-delta-feat">${d.feature}</span>
+      <span class="mc-delta-desc">${d.description}</span>
+      <span class="mc-delta-score">Δ ${d.delta}</span>
+    </div>
+  `).join('');
+}
+
+function pushVariancePoint(sim, variance) {
+  topVarianceHistory.push({ sim, variance });
+  if (topVarianceHistory.length > 30) topVarianceHistory.shift();
+  const g = $('radar-points');
+  g.innerHTML = topVarianceHistory.map((p, i) => {
+    const x = 20 + (i / 30) * 160;
+    const y = 70 - (p.sim - 0.5) * 100;
+    const color = p.variance > 0.3 ? 'var(--reject)' : 'var(--accent)';
+    return `<circle cx="${x}" cy="${y}" r="${1.5 + p.sim * 2}" fill="${color}" opacity="${0.3 + (i/30)*0.7}"/>`;
+  }).join('');
+}
+
+function addSnapshot({ id, hue, reason, color }) {
+  snapshots.unshift({ id, hue, reason, color, time: Date.now() });
+  snapshots = snapshots.slice(0, 12);
+  $('snap-count').textContent = snapshots.length;
+  const html = snapshots.map(s => `
+    <div class="snap ${s.color}" style="--hue: ${s.hue};">
+      <div class="snap-thumb"></div>
+      <div class="snap-meta">
+        <div class="snap-reason">${s.reason}</div>
+        <div class="snap-time">${new Date(s.time).toLocaleTimeString().split(' ')[0]} · ${s.id}</div>
+      </div>
+    </div>
+  `).join('');
+  $('snap-list').innerHTML = html;
+}
+
+/* ===== Outcome handlers ===== */
+function finishMatched(top) {
+  setState('Matched');
+  top.state = 'Verified';
+  updateThumb(top);
+  $('match-card').classList.add('locked');
+  $('mc-sim').classList.add('locked');
+  $('lock-bloom').classList.add('active');
+  $('converge-lines').classList.add('active');
+  showResult('Verified', 'matched');
+  addSnapshot({ id: top.id, hue: top.hue, reason: `Matched · ${top.player.split(' ')[1]}`, color: 'green' });
+  playMatchAudio();
+  vibrate([220]);
+  stopLoops();
+  setTimeout(() => {
+    $('lock-bloom').classList.remove('active');
+    $('converge-lines').classList.remove('active');
+  }, 900);
+}
+
+function finishRejected() {
+  setState('Rejected');
+  showResult('No match', 'rejected');
+  addSnapshot({ id: '—', hue: 0, reason: 'No candidate ≥ 0.88 within timeout', color: 'red' });
+  playRejectAudio();
+  vibrate([60, 40, 60]);
+  stopLoops();
+}
+
+function showResult(text, kind) {
+  const b = $('result-banner');
+  b.textContent = text;
+  b.className = `result-banner ${kind} visible`;
+  setTimeout(() => b.classList.remove('visible'), 2400);
+}
+
+/* ===== Loops ===== */
+function startLoops() {
+  stopLoops();
+  scanStart = performance.now();
+  cheapTimer = setInterval(cheapTick, 1000 / PARAMS.CHEAP_LOOP_HZ);
+  heavyTimer = setInterval(heavyTick, 1000 / PARAMS.HEAVY_LOOP_HZ);
+}
+function stopLoops() {
+  if (cheapTimer) clearInterval(cheapTimer);
+  if (heavyTimer) clearInterval(heavyTimer);
+  cheapTimer = heavyTimer = null;
+}
+
+/* ===== Edge: low light / OCR uncertain modal ===== */
+function showModal(text, ms = 1800) {
+  const m = $('modal');
+  m.textContent = text;
+  m.classList.add('visible');
+  setTimeout(() => m.classList.remove('visible'), ms);
+}
+
+/* ===== Buttons ===== */
+$('btn-scan').addEventListener('click', () => {
+  if (currentState === 'Idle' || currentState === 'Matched' || currentState === 'Rejected') {
+    resetAll();
+    setState('Scanning');
+    showModal('Loading scoped catalog…', 800);
+    setTimeout(() => {
+      // OCR uncertainty 30% of the time
+      if (Math.random() < 0.3) {
+        showModal('Name uncertain — widening search', 1400);
+        $('ocr-conf').textContent = '0.62';
+      } else {
+        $('ocr-conf').textContent = (0.85 + Math.random() * 0.12).toFixed(2);
+      }
+      startLoops();
+    }, 600);
+    $('btn-pause').disabled = false;
+    $('btn-capture').disabled = false;
+    $('btn-flag').disabled = false;
+    $('btn-scan').textContent = '▶ Scanning…';
+  }
+});
+
+$('btn-pause').addEventListener('click', () => {
+  if (currentState === 'Paused') {
+    setState('Scanning');
+    startLoops();
+    $('btn-pause').textContent = '❚❚ Pause';
+  } else if (cheapTimer) {
+    setState('Paused');
+    stopLoops();
+    $('btn-pause').textContent = '▶ Resume';
+  }
+});
+
+$('btn-capture').addEventListener('click', () => {
+  const top = items.filter(i => i.state !== 'Discarded').sort((a,b)=>b.currentScore-a.currentScore)[0];
+  if (top) {
+    addSnapshot({ id: top.id, hue: top.hue, reason: `Captured · ${top.currentScore.toFixed(2)}`, color: top.currentScore > 0.7 ? 'green' : 'red' });
+    showModal('Snapshot captured', 1200);
+  }
+});
+
+$('btn-flag').addEventListener('click', () => {
+  showModal('Flagged for human review', 1400);
+  addSnapshot({ id: '—', hue: 30, reason: 'Flagged for review', color: 'red' });
+});
+
+$('btn-reset').addEventListener('click', () => resetAll());
+
+/* ===== Toggles ===== */
+$('t-cinematic').addEventListener('click', () => {
+  cinematicMode = !cinematicMode;
+  document.body.classList.toggle('pragmatic', !cinematicMode);
+  $('t-cinematic').classList.toggle('active', cinematicMode);
+});
+$('t-audio').addEventListener('click', () => {
+  audioOn = !audioOn;
+  $('t-audio').classList.toggle('active', audioOn);
+  if (audioOn) ensureAudio();
+});
+$('t-reduce').addEventListener('click', () => {
+  document.body.classList.toggle('reduce-motion');
+  $('t-reduce').classList.toggle('active', document.body.classList.contains('reduce-motion'));
+});
+$('t-cb').addEventListener('click', () => {
+  $('t-cb').classList.toggle('active');
+  // Could swap palette to color-blind safe; for prototype, toggles a class
+  document.body.classList.toggle('cb');
+});
+
+/* ===== Reset ===== */
+function resetAll() {
+  stopLoops();
+  buildItems();
+  scopedCount = 50;
+  snapshots = [];
+  topVarianceHistory = [];
+  $('scope-count').textContent = '50';
+  $('scope-count-2').textContent = '50';
+  $('snap-count').textContent = '0';
+  $('snap-list').innerHTML = '';
+  $('mc-empty').style.display = '';
+  $('mc-content').classList.remove('visible');
+  $('match-card').classList.remove('locked');
+  $('mc-sim').classList.remove('locked');
+  $('mc-rank').textContent = '—';
+  updateGauge(0, 0, 0);
+  $('m-lat').textContent = '— ms';
+  $('lc-team').textContent = 'N.Y. YANKEES';
+  $('lc-name').textContent = '—';
+  $('lc-pos').textContent = '—';
+  $('lc-num').textContent = '?';
+  $('btn-scan').textContent = '▶ Start scan';
+  $('btn-pause').disabled = true;
+  $('btn-pause').textContent = '❚❚ Pause';
+  $('btn-capture').disabled = true;
+  $('btn-flag').disabled = true;
+  setState('Idle');
+  renderPile();
+  $('radar-points').innerHTML = '';
+}
+
+/* ===== Init ===== */
+buildItems();
+renderPile();
+setState('Idle');
+updateGauge(0, 0, 0);
+</script>
+</body>
+</html>
